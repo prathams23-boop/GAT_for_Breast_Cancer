@@ -17,21 +17,15 @@ Menopause_Status,1,Missing
 Menopause_Status,2,Peri (6-12 months since last menstrual period)
 Menopause_Status,3,Post (prior bilateral ovariectomy OR >12 mo since LMP with no prior hysterectomy)
 Menopause_Status,4,Pre (<6 months since LMP AND no prior bilateral ovariectomy AND not on estrogen replacement)
-Tumor_Stage,0,Missing
+Tumor_Stage,0,Other
 Tumor_Stage,1,Stage I
 Tumor_Stage,2,Stage IA
-Tumor_Stage,3,Stage IB
-Tumor_Stage,4,Stage II
-Tumor_Stage,5,Stage IIA
-Tumor_Stage,6,Stage IIB
-Tumor_Stage,7,Stage III
-Tumor_Stage,8,Stage IIIA
-Tumor_Stage,9,Stage IIIB
-Tumor_Stage,10,Stage IIIC
-Tumor_Stage,11,Stage IV
-Tumor_Stage,12,Stage X
-Race,0,AMERICAN INDIAN OR ALASKA NATIVE
-Race,1,ASIAN
-Race,2,BLACK OR AFRICAN AMERICAN
-Race,3,Missing
+Tumor_Stage,3,Stage IIA
+Tumor_Stage,4,Stage IIB
+Tumor_Stage,5,Stage IIIA
+Tumor_Stage,6,Stage IIIC
+Race,0,ASIAN
+Race,1,BLACK OR AFRICAN AMERICAN
+Race,2,Missing
+Race,3,Other
 Race,4,WHITE

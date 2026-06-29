@@ -49,17 +49,29 @@ Inputs:
   attention-based fitting does not assume false ordinality the way, say, a
   linear model would.
 
+  NOTE ON RARE-CATEGORY COLLAPSING: see tabpfn_cli_reduced_1 for reasoning
+    - Race: AMERICAN INDIAN OR ALASKA NATIVE has exactly 1 patient. No model
+      can learn anything real from a single observation
+    - Tumor_Stage: fragmented into 13 categories with a long thin tail
+      (Stage III n=2, Stage IB n=6, Stage II n=6, Missing n=11, Stage X
+      n=13). 
+Collapsing happens BEFORE encoding, so the same cleaned values are
+  used for both TabPFN training and the SHAP explanation, not just for SHAP.
+
 
 USAGE:
   # Raw build_patient_network.py / prep_cli_features.py output:
-  python tabpfn_cli_baseline.py --features cli_features.csv --patient-order cli_patient_order.csv --labels TCGA-BRCA_clinical_metadata.csv --backend client
+  python tabpfn_cli.py --features cli_features.csv --patient-order cli_patient_order.csv --labels TCGA-BRCA_clinical_metadata.csv --backend client
 
   # Multi-seed robustness analysis:
-  python tabpfn_cli_baseline.py --features cli_features.csv --patient-order cli_patient_order.csv --labels TCGA-BRCA_clinical_metadata.csv --backend client --seeds 404 0 1 7 42
+  python tabpfn_cli.py --features cli_features.csv --patient-order cli_patient_order.csv --labels TCGA-BRCA_clinical_metadata.csv --backend client --seeds 404 0 1 7 42
 
   # Skip the SHAP analysis (it adds extra TabPFN predict calls; turn off if
   # you just want the baseline metrics quickly):
   python tabpfn_cli_baseline.py --features cli_features.csv --patient-order cli_patient_order.csv --labels TCGA-BRCA_clinical_metadata.csv --backend client --no-shap
+
+  # change the rare-category threshold (default 30 patients minimum):
+  python tabpfn_cli.py --features cli_features.csv --patient-order cli_patient_order.csv --labels TCGA-BRCA_clinical_metadata.csv --backend client --min-category-count 50
 """
 
 import argparse
@@ -75,6 +87,34 @@ from sklearn.preprocessing import LabelEncoder
 from sklearn.metrics import (accuracy_score, balanced_accuracy_score, f1_score,
                              confusion_matrix, roc_auc_score, classification_report)
 
+# Columns to rare-category-collapse before encoding. See NOTE ON
+# RARE-CATEGORY COLLAPSING in the module docstring for why ONLY these two
+# (and not ER/PR/HER2/Menopause) were judged to need it.
+COLLAPSE_RARE_CATEGORIES = ["Race", "Tumor_Stage"]
+OTHER_LABEL = "Other"
+DEFAULT_MIN_CATEGORY_COUNT = 30
+
+
+def collapse_rare_categories(series, min_count, other_label=OTHER_LABEL):
+    """Merge any category with fewer than min_count occurrences into a single
+    other_label bucket. Prevents a near-singleton or heavily fragmented
+    category (e.g. n=1 Race "AMERICAN INDIAN OR ALASKA NATIVE", or
+    Tumor_Stage's long thin tail) from being treated by TabPFN/SHAP as a
+    confident predictor based on essentially no data. Returns
+    (collapsed_series, info_dict) recording exactly what got merged.
+    """
+    counts = series.value_counts(dropna=False)
+    rare = counts[counts < min_count].index.tolist()
+    if not rare:
+        return series, {"collapsed": [], "kept": list(counts.index)}
+
+    collapsed = series.where(~series.isin(rare), other_label)
+    info = {
+        "collapsed": [(cat, int(counts[cat])) for cat in rare],
+        "kept": [cat for cat in counts.index if cat not in rare],
+    }
+    return collapsed, info
+
 
 def get_classifier(backend):
     """Return a TabPFN classifier from either the hosted client or local model."""
@@ -87,8 +127,10 @@ def get_classifier(backend):
         return TabPFNClassifier()
 
 
-def load_and_align(features_csv, labels_csv, barcode_col, subtype_col, patient_order_csv=None):
-    """Load CLI features + PAM50 labels, align on barcode, encode labels.
+def load_and_align(features_csv, labels_csv, barcode_col, subtype_col, patient_order_csv=None,
+                   min_category_count=DEFAULT_MIN_CATEGORY_COUNT):
+    """Load CLI features + PAM50 labels, align on barcode, collapse rare
+    categories, encode labels.
 
     Also ordinal-encodes the categorical clinical columns (TabPFN needs
     numeric input), keeping a human-readable mapping for SHAP plots later.
@@ -126,17 +168,6 @@ def load_and_align(features_csv, labels_csv, barcode_col, subtype_col, patient_o
 
     feature_names = list(X_df.columns)
 
-    # ordinal-encode categorical columns, leave numeric columns as-is.
-    # "Missing" is just another category here (it was already imputed this
-    # way upstream, not something this script needs to handle specially).
-    category_maps = {}
-    for col in feature_names:
-        if not pd.api.types.is_numeric_dtype(X_df[col]):
-            X_df[col] = X_df[col].astype(str).str.strip()
-            codes, uniques = pd.factorize(X_df[col], sort=True)
-            X_df[col] = codes.astype(float)
-            category_maps[col] = {i: label for i, label in enumerate(uniques)}
-
     # labels: pick barcode + subtype columns by name, else by position
     lab = pd.read_csv(labels_csv)
     if barcode_col in lab.columns:
@@ -173,6 +204,33 @@ def load_and_align(features_csv, labels_csv, barcode_col, subtype_col, patient_o
 
     X_df = X_df.loc[common]
     y_raw = y_series.loc[common]
+
+    # ---- collapse rare categories BEFORE encoding, so a near-singleton or
+    # fragmented category never reaches TabPFN or SHAP and gets treated as a
+    # confident predictor based on no real statistical support (see NOTE ON
+    # RARE-CATEGORY COLLAPSING in the module docstring).
+    for col in COLLAPSE_RARE_CATEGORIES:
+        if col not in X_df.columns:
+            continue
+        collapsed, info = collapse_rare_categories(
+            X_df[col].astype(str).str.strip(), min_category_count
+        )
+        if info["collapsed"]:
+            details = ", ".join(f"{cat} (n={n})" for cat, n in info["collapsed"])
+            print(f"[info] collapsing rare '{col}' categories into "
+                  f"'{OTHER_LABEL}' (threshold={min_category_count}): {details}")
+        X_df[col] = collapsed
+
+    # ordinal-encode categorical columns, leave numeric columns as-is.
+    # "Missing" is just another category here (it was already imputed this
+    # way upstream, not something this script needs to handle specially).
+    category_maps = {}
+    for col in feature_names:
+        if not pd.api.types.is_numeric_dtype(X_df[col]):
+            X_df[col] = X_df[col].astype(str).str.strip()
+            codes, uniques = pd.factorize(X_df[col], sort=True)
+            X_df[col] = codes.astype(float)
+            category_maps[col] = {i: label for i, label in enumerate(uniques)}
 
     le = LabelEncoder()
     y = le.fit_transform(y_raw.astype(str))
@@ -514,11 +572,17 @@ def main():
     ap.add_argument("--shap-test-size", type=int, default=120,
                     help="Number of held-out test patients to explain with SHAP "
                          "(subsampled if the test split is larger than this).")
+    ap.add_argument("--min-category-count", type=int, default=DEFAULT_MIN_CATEGORY_COUNT,
+                    help="Categories in COLLAPSE_RARE_CATEGORIES columns (currently: "
+                         f"{COLLAPSE_RARE_CATEGORIES}) with fewer than this many patients "
+                         "get merged into a single 'Other' bucket before encoding/SHAP. "
+                         f"Default: {DEFAULT_MIN_CATEGORY_COUNT}.")
     args = ap.parse_args()
 
     X, y, le, barcodes, feature_names, category_maps = load_and_align(
         args.features, args.labels, args.barcode_col, args.subtype_col,
-        patient_order_csv=args.patient_order
+        patient_order_csv=args.patient_order,
+        min_category_count=args.min_category_count
     )
 
     oof_pred, oof_prob, fold_metrics = run_cv(X, y, le, args.backend, n_splits=args.folds)

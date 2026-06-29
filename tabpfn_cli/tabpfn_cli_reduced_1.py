@@ -16,6 +16,9 @@ This one takes er/pr/her2 and race:
     -> multi-seed robustness check
     -> SHAP feature-importance analysis on the 4 retained features
 
+The change is that I saw that the race data is very skewed, so the fix for that is now included here. (I doubted it mattered more than age,
+so I had a look at the data)
+
 Inputs:
 
   --features cli_features.csv
@@ -41,7 +44,23 @@ Inputs:
   matches the COE baseline's 4-class protocol (Basal/Her2/LumA/LumB) and
   keeps the two modalities comparable.
 
+  NOTE ON RARE-CATEGORY COLLAPSING (the fix): Race in this cohort is
+  heavily skewed (WHITE ~69%, BLACK OR AFRICAN AMERICAN ~17%, then a long
+  tail: ASIAN ~6%, "Missing" ~9%, and AMERICAN INDIAN OR ALASKA NATIVE with
+  a SINGLE patient). A single-patient category has zero statistical power
+  but TabPFN/SHAP can still treat it as a strong predictor based on that one
+  observation, which inflates this feature's SHAP importance without any
+  real biological backing. This will now be verified
 
+  Before any encoding happens, every categorical column listed in
+  COLLAPSE_RARE_CATEGORIES is passed through collapse_rare_categories():
+  any category with fewer than --min-category-count patients gets merged
+  into a single "Other" bucket (and any category with 0 patients after
+  Normal-removal is dropped automatically, nothing special needed there).
+  This does NOT change ER_Status/PR_Status/HER2_Status, only Race, since
+  those three are clinically near-binary and not skewed the same way (see
+  cli_category_mapping.csv from a prior run to confirm category counts for
+  any new column before assuming it needs collapsing too).
 
 
 USAGE:
@@ -51,7 +70,10 @@ USAGE:
   python tabpfn_cli_reduced_1.py --features cli_features.csv --patient-order cli_patient_order.csv --labels TCGA-BRCA_clinical_metadata.csv --backend client --seeds 404 0 1 7 42
 
   # skip SHAP (saves extra TabPFN calls):
-  python tabpfn_cli_reduced.py --features cli_features.csv --patient-order cli_patient_order.csv --labels TCGA-BRCA_clinical_metadata.csv --backend client --no-shap
+  python tabpfn_cli_reduced_1.py --features cli_features.csv --patient-order cli_patient_order.csv --labels TCGA-BRCA_clinical_metadata.csv --backend client --no-shap
+
+  # change the rare-category threshold (default 30 patients minimum):
+  python tabpfn_cli_reduced_1.py --features cli_features.csv --patient-order cli_patient_order.csv --labels TCGA-BRCA_clinical_metadata.csv --backend client --min-category-count 50
 """
 
 import argparse
@@ -70,6 +92,35 @@ from sklearn.metrics import (accuracy_score, balanced_accuracy_score, f1_score,
 KEEP_FEATURES = ["ER_Status", "PR_Status", "HER2_Status", "Race"]
 NORMAL_LABEL = "Normal"
 
+# Columns to rare-category-collapse before encoding. Only Race needs this in
+# the current data (see NOTE ON RARE-CATEGORY COLLAPSING above) -- ER/PR/HER2
+# are clinically near-binary (Positive/Negative/Indeterminate/Equivocal/
+# Missing) and don't have a single-digit-count category the way Race does.
+COLLAPSE_RARE_CATEGORIES = ["Race"]
+OTHER_LABEL = "Other"
+DEFAULT_MIN_CATEGORY_COUNT = 30
+
+
+def collapse_rare_categories(series, min_count, other_label=OTHER_LABEL):
+    """Merge any category with fewer than min_count occurrences into a single
+    other_label bucket. This is the actual fix for the skew problem: it
+    prevents a near-singleton category (e.g. n=1 AMERICAN INDIAN OR ALASKA
+    NATIVE) from being treated by TabPFN/SHAP as a confident predictor based
+    on essentially no data. Returns (collapsed_series, info_dict) where
+    info_dict records exactly what got merged, for transparency/logging.
+    """
+    counts = series.value_counts(dropna=False)
+    rare = counts[counts < min_count].index.tolist()
+    if not rare:
+        return series, {"collapsed": [], "kept": list(counts.index)}
+
+    collapsed = series.where(~series.isin(rare), other_label)
+    info = {
+        "collapsed": [(cat, int(counts[cat])) for cat in rare],
+        "kept": [cat for cat in counts.index if cat not in rare],
+    }
+    return collapsed, info
+
 
 def get_classifier(backend):
     """Return a TabPFN classifier from either the hosted client or local model."""
@@ -82,9 +133,10 @@ def get_classifier(backend):
         return TabPFNClassifier()
 
 
-def load_and_align(features_csv, labels_csv, barcode_col, subtype_col, patient_order_csv=None):
+def load_and_align(features_csv, labels_csv, barcode_col, subtype_col, patient_order_csv=None,
+                   min_category_count=DEFAULT_MIN_CATEGORY_COUNT):
     """Load CLI features, restrict to KEEP_FEATURES, align with PAM50 labels,
-    drop Normal-like patients, encode labels.
+    drop Normal-like patients, collapse rare categories, encode labels.
 
     Returns: X (float array), y (int array), le (LabelEncoder for y),
              barcodes, feature_names (== KEEP_FEATURES), category_maps
@@ -116,15 +168,6 @@ def load_and_align(features_csv, labels_csv, barcode_col, subtype_col, patient_o
         )
     X_df = X_df[KEEP_FEATURES].copy()
     feature_names = list(X_df.columns)
-
-    # ---- ordinal-encode categorical columns (ER/PR/HER2)
-    category_maps = {}
-    for col in feature_names:
-        if not pd.api.types.is_numeric_dtype(X_df[col]):
-            X_df[col] = X_df[col].astype(str).str.strip()
-            codes, uniques = pd.factorize(X_df[col], sort=True)
-            X_df[col] = codes.astype(float)
-            category_maps[col] = {i: label for i, label in enumerate(uniques)}
 
     # ---- labels: pick barcode + subtype columns by name, else by position
     lab = pd.read_csv(labels_csv)
@@ -171,6 +214,30 @@ def load_and_align(features_csv, labels_csv, barcode_col, subtype_col, patient_o
               f"to match the 4-class protocol.")
     X_df = X_df.loc[keep_mask]
     y_raw = y_raw.loc[keep_mask]
+
+    # ---- collapse rare categories BEFORE encoding, so the skew/n=1 problem
+    # never reaches TabPFN or SHAP in the first place (see NOTE ON
+    # RARE-CATEGORY COLLAPSING in the module docstring for why this matters).
+    for col in COLLAPSE_RARE_CATEGORIES:
+        if col not in X_df.columns:
+            continue
+        collapsed, info = collapse_rare_categories(
+            X_df[col].astype(str).str.strip(), min_category_count
+        )
+        if info["collapsed"]:
+            details = ", ".join(f"{cat} (n={n})" for cat, n in info["collapsed"])
+            print(f"[info] collapsing rare '{col}' categories into "
+                  f"'{OTHER_LABEL}' (threshold={min_category_count}): {details}")
+        X_df[col] = collapsed
+
+    # ---- ordinal-encode categorical columns (ER/PR/HER2/Race, post-collapse)
+    category_maps = {}
+    for col in feature_names:
+        if not pd.api.types.is_numeric_dtype(X_df[col]):
+            X_df[col] = X_df[col].astype(str).str.strip()
+            codes, uniques = pd.factorize(X_df[col], sort=True)
+            X_df[col] = codes.astype(float)
+            category_maps[col] = {i: label for i, label in enumerate(uniques)}
 
     le = LabelEncoder()
     y = le.fit_transform(y_raw.astype(str))
@@ -482,11 +549,17 @@ def main():
                     help="Skip the SHAP feature-importance analysis.")
     ap.add_argument("--shap-background-size", type=int, default=100)
     ap.add_argument("--shap-test-size", type=int, default=120)
+    ap.add_argument("--min-category-count", type=int, default=DEFAULT_MIN_CATEGORY_COUNT,
+                    help="Categories in COLLAPSE_RARE_CATEGORIES columns (currently: "
+                         f"{COLLAPSE_RARE_CATEGORIES}) with fewer than this many patients "
+                         "get merged into a single 'Other' bucket before encoding/SHAP. "
+                         f"Default: {DEFAULT_MIN_CATEGORY_COUNT}.")
     args = ap.parse_args()
 
     X, y, le, barcodes, feature_names, category_maps = load_and_align(
         args.features, args.labels, args.barcode_col, args.subtype_col,
-        patient_order_csv=args.patient_order
+        patient_order_csv=args.patient_order,
+        min_category_count=args.min_category_count
     )
 
     oof_pred, oof_prob, fold_metrics = run_cv(X, y, le, args.backend, n_splits=args.folds)

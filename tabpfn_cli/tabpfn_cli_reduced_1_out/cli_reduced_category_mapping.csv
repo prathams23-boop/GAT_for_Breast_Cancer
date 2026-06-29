@@ -12,8 +12,8 @@ HER2_Status,1,Indeterminate
 HER2_Status,2,Missing
 HER2_Status,3,Negative
 HER2_Status,4,Positive
-Race,0,AMERICAN INDIAN OR ALASKA NATIVE
-Race,1,ASIAN
-Race,2,BLACK OR AFRICAN AMERICAN
-Race,3,Missing
+Race,0,ASIAN
+Race,1,BLACK OR AFRICAN AMERICAN
+Race,2,Missing
+Race,3,Other
 Race,4,WHITE
