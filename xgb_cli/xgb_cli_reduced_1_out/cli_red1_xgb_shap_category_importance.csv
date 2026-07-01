@@ -1,0 +1,19 @@
+,mean_abs_shap
+ER_Status=Positive,0.41106233
+PR_Status=Positive,0.36833262
+ER_Status=Negative,0.36527404
+PR_Status=Negative,0.2959022
+HER2_Status=Positive,0.25326598
+HER2_Status=Negative,0.17280509
+Race=BLACK OR AFRICAN AMERICAN,0.14167853
+Race=WHITE,0.13675483
+HER2_Status=Missing,0.09949116
+HER2_Status=Equivocal,0.045742713
+Race=Missing,0.039658654
+ER_Status=Missing,0.03133779
+Race=ASIAN,0.020276058
+PR_Status=Missing,0.018578261
+HER2_Status=Indeterminate,0.00039097536
+ER_Status=Indeterminate,0.0
+PR_Status=Indeterminate,0.0
+Race=Other,0.0

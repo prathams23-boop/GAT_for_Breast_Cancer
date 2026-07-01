@@ -1,0 +1,32 @@
+,mean_abs_shap
+ER_Status=Negative,0.40889695
+PR_Status=Positive,0.3103766
+ER_Status=Positive,0.23586981
+HER2_Status=Positive,0.20935734
+PR_Status=Negative,0.17755343
+Age,0.1583286
+Race=WHITE,0.121629074
+HER2_Status=Negative,0.105404854
+Tumor_Stage=Stage IIA,0.09204509
+Race=BLACK OR AFRICAN AMERICAN,0.084668465
+HER2_Status=Missing,0.062892206
+Tumor_Stage=Stage IIB,0.04201433
+Menopause_Status=Pre (<6 months since LMP AND no prior bilateral ovariectomy AND not on estrogen replacement),0.03660313
+Menopause_Status=Post (prior bilateral ovariectomy OR >12 mo since LMP with no prior hysterectomy),0.033554934
+Tumor_Stage=Stage IIIA,0.023751823
+Tumor_Stage=Other,0.010829847
+HER2_Status=Equivocal,0.01032011
+Tumor_Stage=Stage IA,0.0093202125
+Menopause_Status=Missing,0.008311973
+Race=Missing,0.007725507
+Tumor_Stage=Stage I,0.0075114095
+Race=ASIAN,0.006608196
+Tumor_Stage=Stage IIIC,0.00521355
+ER_Status=Missing,0.004573981
+Menopause_Status=Indeterminate (neither Pre or Postmenopausal),0.00041099824
+PR_Status=Missing,0.0004029992
+Menopause_Status=Peri (6-12 months since last menstrual period),0.00028811314
+HER2_Status=Indeterminate,0.0
+PR_Status=Indeterminate,0.0
+ER_Status=Indeterminate,0.0
+Race=Other,0.0
