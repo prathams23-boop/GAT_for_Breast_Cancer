@@ -6,3 +6,8 @@ Gene_Annotation_All.csv
 TCGA-BRCA_DE_results_tumor_vs_normal.csv
 TCGA-BRCA_sig_DEGs_list.csv
 filtered_tumor_vst.csv
+tabpfn_test.ipynb
+tabpfn_test.py
+coe_netwk_prep.R
+tabpfn_test_data/
+tabpfn_test_results/
