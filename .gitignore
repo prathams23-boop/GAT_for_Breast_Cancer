@@ -11,3 +11,13 @@ tabpfn_test.py
 coe_netwk_prep.R
 tabpfn_test_data/
 tabpfn_test_results/
+mRNA_filter1.csv
+lncRNA_filter1.csv
+SNV.csv
+fixed_data.ipynb
+mut_edges.csv
+mut_features.csv
+mut_patient_order.csv
+lnc_edges.csv
+lnc_features.csv
+lnc_patient_order.csv
